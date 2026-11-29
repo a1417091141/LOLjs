@@ -3,11 +3,29 @@
 // @namespace    pengu
 // @match        https://riot:*
 // @grant        none
-// @version      2.0.0
+// @version      2.1.0
 // ==/UserScript==
 
 (function () {
     'use strict';
+
+    /* ================= 全局单例守卫（防重复注入） =================
+       页面被重复 eval 时旧实例先自我销毁，新实例接管，
+       保证按钮/背景图/定时器/Observer 永远只有一份。 */
+    var GLOBAL_KEY = '__lolRandomSkinBg';
+    var G = window[GLOBAL_KEY];
+    if (!G || typeof G !== 'object') {
+        G = window[GLOBAL_KEY] = { seq: 0, instance: null };
+    }
+    var MY_SEQ = ++G.seq;
+    var destroyed = false;
+
+    function isStale() {
+        return destroyed || G.seq !== MY_SEQ;
+    }
+
+    var BG_BTN_CLASS = 'random-skin-bg-btn';
+    var BG_ID = 'custom-skin-bg';
 
     // ========== 随机背景 ==========
     const CHAMPION_NAMES = [
@@ -31,7 +49,6 @@
     ];
 
     const STORAGE_KEY = 'random_skin_bg_enabled';
-    const PARTICLES_KEY = 'particles_enabled';
 
     let currentSrc = '';
     let lastPage = '';
@@ -39,107 +56,7 @@
     const MAX_FAILED_ATTEMPTS = 5;
     let isLoading = false;
     let enabled = localStorage.getItem(STORAGE_KEY) !== 'false';
-    let particlesEnabled = localStorage.getItem(PARTICLES_KEY) !== 'false';
     let toggleBtn = null;
-    let particlesToggleBtn = null;
-    let particlesCanvas = null;
-    let particlesCtx = null;
-    let particles = [];
-    let particlesAnimationId = null;
-
-    // ========== 粒子特效 ==========
-    function createParticlesCanvas() {
-        if (particlesCanvas) return;
-        particlesCanvas = document.createElement('canvas');
-        particlesCanvas.id = 'particles-canvas';
-        particlesCanvas.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;';
-        document.body.appendChild(particlesCanvas);
-        particlesCtx = particlesCanvas.getContext('2d');
-        resizeParticles();
-        window.addEventListener('resize', resizeParticles);
-    }
-
-    function resizeParticles() {
-        if (!particlesCanvas) return;
-        particlesCanvas.width = window.innerWidth;
-        particlesCanvas.height = window.innerHeight;
-    }
-
-    function stopParticles() {
-        if (particlesAnimationId) { cancelAnimationFrame(particlesAnimationId); particlesAnimationId = null; }
-        if (particlesCanvas) { particlesCanvas.remove(); particlesCanvas = null; particlesCtx = null; }
-        particles = [];
-    }
-
-    function Particle() {
-        this.x = Math.random() * particlesCanvas.width;
-        this.y = particlesCanvas.height + 20;
-        this.size = Math.random() * 3 + 1;
-        this.speedY = -(Math.random() * 1.5 + 0.5);
-        this.speedX = (Math.random() - 0.5) * 0.8;
-        this.opacity = Math.random() * 0.6 + 0.2;
-        this.hue = Math.random() * 60 + 180;
-        this.twinkle = Math.random() * Math.PI * 2;
-        this.twinkleSpeed = Math.random() * 0.03 + 0.01;
-    }
-
-    Particle.prototype.update = function () {
-        this.y += this.speedY;
-        this.x += this.speedX;
-        this.twinkle += this.twinkleSpeed;
-        if (this.y < -10 || this.x < -10 || this.x > particlesCanvas.width + 10) {
-            this.x = Math.random() * particlesCanvas.width;
-            this.y = particlesCanvas.height + 20;
-        }
-    };
-
-    Particle.prototype.draw = function () {
-        var alpha = this.opacity * (0.6 + 0.4 * Math.sin(this.twinkle));
-        particlesCtx.beginPath();
-        particlesCtx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-        particlesCtx.fillStyle = 'hsla(' + this.hue + ', 80%, 70%, ' + alpha + ')';
-        particlesCtx.fill();
-        particlesCtx.beginPath();
-        particlesCtx.arc(this.x, this.y, this.size * 2, 0, Math.PI * 2);
-        particlesCtx.fillStyle = 'hsla(' + this.hue + ', 80%, 70%, ' + (alpha * 0.3) + ')';
-        particlesCtx.fill();
-    };
-
-    function animateParticles() {
-        if (!particlesEnabled || !particlesCtx) return;
-        particlesCtx.clearRect(0, 0, particlesCanvas.width, particlesCanvas.height);
-        for (var i = 0; i < particles.length; i++) {
-            particles[i].update();
-            particles[i].draw();
-        }
-        particlesAnimationId = requestAnimationFrame(animateParticles);
-    }
-
-    function startParticles() {
-        if (!particlesEnabled) return;
-        stopParticles();
-        createParticlesCanvas();
-        particles = [];
-        for (var i = 0; i < 60; i++) {
-            var p = new Particle();
-            p.y = Math.random() * particlesCanvas.height;
-            particles.push(p);
-        }
-        animateParticles();
-    }
-
-    function updateParticlesBtn() {
-        if (!particlesToggleBtn) return;
-        if (particlesEnabled) {
-            particlesToggleBtn.style.filter = 'grayscale(0)';
-            particlesToggleBtn.style.opacity = '1';
-            particlesToggleBtn.title = '粒子特效: 开';
-        } else {
-            particlesToggleBtn.style.filter = 'grayscale(1)';
-            particlesToggleBtn.style.opacity = '0.5';
-            particlesToggleBtn.title = '粒子特效: 关';
-        }
-    }
 
     // ========== 背景 ==========
     function getSkinPaths() {
@@ -208,7 +125,14 @@
     }
 
     function createBackground() {
-        let b = document.getElementById('custom-skin-bg');
+        // 已有节点直接复用；多余的副本清掉，保证只有一张背景
+        const existing = document.querySelectorAll('#' + BG_ID);
+        if (existing.length > 1) {
+            for (let i = 1; i < existing.length; i++) {
+                try { existing[i].remove(); } catch (e) {}
+            }
+        }
+        let b = existing[0] || null;
         if (b) return b;
         const p = document.querySelector('.parties-background');
         if (!p) return null;
@@ -284,12 +208,26 @@
     }
 
     function createButtons() {
-        if (toggleBtn && particlesToggleBtn) return;
+        if (isStale()) return;
+        // 节点还在页面里就只刷新状态，绝不重复 append
+        if (toggleBtn && document.body.contains(toggleBtn)) return;
         const navBar = document.querySelector('.parties-game-navs');
         if (!navBar) return;
 
+        // 页面上已有本插件按钮（旧实例残留）：复用第一个，删掉其余
+        const leftovers = navBar.querySelectorAll('.' + BG_BTN_CLASS);
+        if (leftovers.length) {
+            toggleBtn = leftovers[0];
+            for (let i = 1; i < leftovers.length; i++) {
+                try { leftovers[i].remove(); } catch (e) {}
+            }
+            updateBgBtn();
+            return;
+        }
+
         if (!toggleBtn) {
             toggleBtn = document.createElement('button');
+            toggleBtn.className = BG_BTN_CLASS;
             toggleBtn.innerHTML = '🎨';
             toggleBtn.style.cssText = 'padding:4px 8px;background:transparent;border:none;cursor:pointer;font-size:20px;margin-left:6px;transition:all 0.3s ease;vertical-align:middle;';
             toggleBtn.addEventListener('click', () => {
@@ -302,33 +240,15 @@
             navBar.appendChild(toggleBtn);
         }
 
-        if (!particlesToggleBtn) {
-            particlesToggleBtn = document.createElement('button');
-            particlesToggleBtn.innerHTML = '✨';
-            particlesToggleBtn.style.cssText = 'padding:4px 8px;background:transparent;border:none;cursor:pointer;font-size:20px;margin-left:2px;transition:all 0.3s ease;vertical-align:middle;';
-            particlesToggleBtn.addEventListener('click', function () {
-                particlesEnabled = !particlesEnabled;
-                localStorage.setItem(PARTICLES_KEY, particlesEnabled.toString());
-                if (particlesEnabled) { startParticles(); } else { stopParticles(); }
-                updateParticlesBtn();
-            });
-            updateParticlesBtn();
-            navBar.appendChild(particlesToggleBtn);
-        }
-
         console.log('[随机背景] ✅ 按钮已创建');
         if (enabled) replaceBackground();
     }
 
-    setInterval(createButtons, 500);
+    var btnTimer = setInterval(createButtons, 500);
 
     // ========== 启动 ==========
     replaceBackground();
-    setInterval(replaceBackground, 1000);
-
-    setTimeout(function () {
-        if (particlesEnabled) startParticles();
-    }, 10000);
+    var bgTimer = setInterval(replaceBackground, 1000);
 
     const observer = new MutationObserver(() => {
         const pk = getPageKey();
@@ -338,4 +258,32 @@
     observer.observe(document.body, {
         childList: true, subtree: true, attributes: true, attributeFilter: ['class']
     });
+
+    /* ---------- 销毁：被新实例取代或页面卸载时调用 ---------- */
+    function destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        if (btnTimer) { clearInterval(btnTimer); btnTimer = null; }
+        if (bgTimer) { clearInterval(bgTimer); bgTimer = null; }
+        try { observer.disconnect(); } catch (e) {}
+        if (toggleBtn) {
+            try { toggleBtn.remove(); } catch (e) {}
+            toggleBtn = null;
+        }
+        removeCustomBg();
+        if (G.instance === api) G.instance = null;
+    }
+
+    var api = { destroy: destroy, version: '2.1.0' };
+    G.instance = api;
+
+    // 清理上一次异常残留的重复按钮
+    (function purgeStaleBtns() {
+        var nav = document.querySelector('.parties-game-navs');
+        if (!nav) return;
+        var list = nav.querySelectorAll('.' + BG_BTN_CLASS);
+        for (var i = 1; i < list.length; i++) {
+            try { list[i].remove(); } catch (e) {}
+        }
+    })();
 })();
