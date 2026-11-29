@@ -1,7 +1,7 @@
 // ==PenguLoader==
 // @name        Hex Room Assistant
 // @description 综合好友 / 10刚房间 / 人才市场，一键创建自定义房与匹配房
-// @version     3.7.0
+// @version     3.8.0
 // @author      HexCoreAux
 // ==/PenguLoader==
 
@@ -34,7 +34,25 @@ const CFG = {
   TICK_MS: 2000,
   RENEW_MS: 60000,
   FETCH_TIMEOUT_MS: 12000,
-  KEYWORDS: ['10刚', '十刚', '十钢', '10钢', '八角笼', '8角笼', '战斗刚', '战斗钢', '海克斯大乱斗']
+  KEYWORDS: ['10刚', '十刚', '十钢', '10钢', '八角笼', '8角笼', '战斗刚', '战斗钢', '海克斯大乱斗'],
+
+  /* ================= 地图皮肤（嚎哭深渊系） ===================
+     数据来源：LCU 接口 GET /lol-maps/v2/maps 的 gameMutator 字段。
+     该接口里 mapStringId='HA' 的条目（mapId 全都是 12）：
+       随机地图 / ARAM / ''                     → 默认嚎哭深渊
+       随机地图 / ARAM / MapSkin_HA_Crepe       → 嚎哭深渊皮肤
+       屠夫之桥 / ARAM / MapSkin_HA_Bilgewater  → 屠夫之桥
+       莲华栈桥 / ARAM / MapSkin_Map12_Bloom    → 莲华栈桥
+       随机地图 / KIWI / ''                     → 海克斯大乱斗默认
+     ⚠️ 皮肤必须放进 configuration.aramMapMutator 才生效：
+        写成 gameMutator / mutators.mapSkin / 顶层字段都会被服务端丢弃
+        （回读 gameConfig 时这些键根本不存在）。
+     实测 3270（KIWI）配 aramMapMutator 建房返回 200，
+     queueId=3270 / gameMode=KIWI / mapId=12 均保持不变。 */
+  MAP: {
+    id: 12,
+    ARAM_MUTATOR_BUTCHER: 'MapSkin_HA_Bilgewater'   // 屠夫之桥
+  }
 };
 
 const dom = {
@@ -900,8 +918,9 @@ async function createRoom(roomName, mode, isPublic) {
     const payload = {
       customGameLobby: {
         configuration: {
-          gameMode: 'KIWI', mapId: 12, gameMutator: '', gameServerRegion: '',
-          mutators: { id: 1 }, spectatorPolicy: 'NotAllowed', teamSize: 5
+          gameMode: 'KIWI', mapId: CFG.MAP.id,
+          aramMapMutator: CFG.MAP.ARAM_MUTATOR_BUTCHER,
+          teamSize: 5, spectatorPolicy: 'NotAllowed'
         },
         lobbyName: roomName,
         lobbyPassword: null
