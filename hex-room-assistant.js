@@ -1,12 +1,28 @@
 // ==PenguLoader==
 // @name        Hex Room Assistant
 // @description 综合好友 / 10刚房间 / 人才市场，一键创建自定义房与匹配房
-// @version     3.6.0
+// @version     3.7.0
 // @author      HexCoreAux
 // ==/PenguLoader==
 
 (function () {
   'use strict';
+
+/* ================= 全局单例守卫（防重复注入） =================
+   页面被重复 eval（云端加载器重载 / 手动注入）时，旧实例先自我销毁，
+   新实例接管。否则每个实例都会新增一份 2 秒 tick 和 25/20 秒轮询，
+   叠加后帧率会明显下降。 */
+const GLOBAL_KEY = '__hexRoomAssistant';
+let G = window[GLOBAL_KEY];
+if (!G || typeof G !== 'object') {
+  G = window[GLOBAL_KEY] = { seq: 0, instance: null };
+}
+const MY_SEQ = ++G.seq;
+let destroyed = false;
+
+function isStale() {
+  return destroyed || G.seq !== MY_SEQ;
+}
 
 const CFG = {
   friend: { name: '风落酒醒', tag: '39985', fullName: '风落酒醒#39985' },
@@ -178,7 +194,13 @@ function unsubscribeLcuEvents() {
 
 /* ---------------- 样式（集中定义，避免重复的 cssText） ---------------- */
 function injectStyles() {
-  if (dom.styleEl) return;
+  // 复用页面上已存在的样式节点（重复 eval 时闭包变量 dom.styleEl 会是 null，
+  // 只靠它判断会不断叠加 <style>，必须查真实 DOM）
+  const existing = document.getElementById('rcsc-styles');
+  if (existing) { dom.styleEl = existing; return; }
+  // 清理历史残留的重复节点，只保留一个
+  const all = document.querySelectorAll('style#rcsc-styles');
+  for (let i = 1; i < all.length; i++) { try { all[i].remove(); } catch (e) {} }
   const s = document.createElement('style');
   s.id = 'rcsc-styles';
   s.textContent = [
@@ -958,7 +980,8 @@ function startRosterWatch() {
 }
 
   function load() {
-  log('启动 v3.6.0');
+  if (isStale()) return;
+  log('启动 v3.7.0');
   dom.disposed = false;
   patchToast();
   injectStyles();
@@ -971,6 +994,7 @@ function startRosterWatch() {
 
   function unload() {
   log('卸载');
+  destroyed = true;
   dom.disposed = true;
   clearTimers();
   clearObservers();
@@ -991,14 +1015,25 @@ function startRosterWatch() {
   const tb = document.getElementById('rcsc-toast');
   if (tb) tb.remove();
   if (dom.toastTimer) { clearTimeout(dom.toastTimer); dom.toastTimer = 0; }
-  if (dom.styleEl) { dom.styleEl.remove(); dom.styleEl = null; }
+  // 注意：不在这里删 <style id="rcsc-styles">。
+  // 新实例可能已在接管途中复用同一个节点，删掉会导致样式空窗；
+  // 重复节点由 injectStyles() 的 DOM 守卫负责去重。
+  dom.styleEl = null;
 }
 
 
   /* ---------------- 对外接口 ---------------- */
-  window.HexRoomAssistant = { load: load, unload: unload };
+  const api = { load: load, unload: unload, version: '3.7.0' };
+  window.HexRoomAssistant = api;
+
+  // 接管：先让旧实例彻底销毁，避免定时器/监听器叠加
+  if (G.instance && G.instance !== api && typeof G.instance.unload === 'function') {
+    try { G.instance.unload(); } catch (e) {}
+  }
+  G.instance = api;
 
   function boot() {
+    if (isStale()) return;
     try { load(); } catch (e) { log('启动失败:', e && e.message); }
   }
   if (document.readyState === 'loading') {
