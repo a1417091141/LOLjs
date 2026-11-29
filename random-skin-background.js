@@ -217,17 +217,17 @@
         // 页面上已有本插件按钮（旧实例残留）：复用第一个，删掉其余
         const leftovers = navBar.querySelectorAll('.' + BG_BTN_CLASS);
         if (leftovers.length) {
-            toggleBtn = leftovers[0];
-            for (let i = 1; i < leftovers.length; i++) {
-                try { leftovers[i].remove(); } catch (e) {}
+            // 复用旧按钮会沿用旧实例（已 destroy）的闭包与监听，导致状态分叉；
+            // 因此统一移除后由本实例重建。
+            for (let k = 0; k < leftovers.length; k++) {
+                try { leftovers[k].remove(); } catch (e) {}
             }
-            updateBgBtn();
-            return;
         }
 
         if (!toggleBtn) {
             toggleBtn = document.createElement('button');
             toggleBtn.className = BG_BTN_CLASS;
+            toggleBtn.__fxOwner = MY_SEQ;
             toggleBtn.innerHTML = '🎨';
             toggleBtn.style.cssText = 'padding:4px 8px;background:transparent;border:none;cursor:pointer;font-size:20px;margin-left:6px;transition:all 0.3s ease;vertical-align:middle;';
             toggleBtn.addEventListener('click', () => {
@@ -266,10 +266,11 @@
         if (btnTimer) { clearInterval(btnTimer); btnTimer = null; }
         if (bgTimer) { clearInterval(bgTimer); bgTimer = null; }
         try { observer.disconnect(); } catch (e) {}
-        if (toggleBtn) {
+        // 只移除本实例拥有的按钮；新实例的按钮（__fxOwner 不同）保持不动
+        if (toggleBtn && toggleBtn.__fxOwner === MY_SEQ) {
             try { toggleBtn.remove(); } catch (e) {}
-            toggleBtn = null;
         }
+        toggleBtn = null;
         removeCustomBg();
         if (G.instance === api) G.instance = null;
     }
