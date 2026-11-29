@@ -1,8 +1,6 @@
 {
   "plugins": [
     "yindex1.js",
-    "yindex2.js",
-    "yindex3.js",
     "yindex4.js",
     "yindex5.js",
     "yindex6.js",
@@ -10,6 +8,10 @@
     "pet_manager.js",
     "pet/pet_yasuo.js",
     "pet/pet_gewen.js",
-    "hex-room-assistant.js"
+    "hex-room-assistant.js",
+    "invite-last-game-friends.js",
+    "random-skin-background.js",
+    "particle-effects.js",
+    "quick-swap-champion.js"
   ]
 }
