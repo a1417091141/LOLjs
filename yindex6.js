@@ -1,7 +1,7 @@
 // ==PenguLoader==
 // @name         Opponent Champ Display
 // @description  在选人界面显示对方英雄及备选池 (全队监控 + 大圣雷达 + 跨队喊猴)
-// @version      15.2.0
+// @version      15.3.0
 // ==/PenguLoader==
 
 (function () {
@@ -11,6 +11,8 @@
     // 🚨 核心修改：从 1500 改为 500（半秒刷新一次）
     const POLL_INTERVAL = 500; 
     const WUKONG_ID = 62;
+    // 🚨 跨队喊猴只在 3270（海克斯大乱斗）模式生效；其他模式只播本机音效、不发跨队消息
+    const WUKONG_SHOUT_QUEUE_IDS = [3270];
 
     // ---- 15.2.0 稳定性与实时性参数 ----
     const LCU_TIMEOUT_MS = 4000;
@@ -37,6 +39,8 @@
 
     let myPuuid = null;
     let partyId = null;
+    // 当前选人局的实际模式：来自 /lol-champ-select/v1/session 的 queueId
+    let currentQueueId = null;
     let lastOpponentSig = '';
     let pollTimer = null;
     let champMap = {};
@@ -82,6 +86,11 @@
     let roomConvId = null;
     let crossHooksInstalled = false;
     let lastWukongSentAt = 0;
+    // 本轮（这一局选人）是否已成功发出喊猴，避免同一局重复刷屏
+    let wukongShoutSentThisRound = false;
+    // 是否还有未发出的喊猴（3270 下失败会一直重试）
+    let wukongShoutPending = false;
+    let lastWukongAttemptAt = 0;
 
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -166,15 +175,33 @@
 } catch (e) { console.warn('[OpponentDisplay] 跨队发送异常', e && e.message); return false; }
     }
 
-    async function sendWukongAlert() {
+    // 🚨 跨队喊猴：3270 模式下主动发出，但房间里已经有人发过就不再发（防刷屏）。
+    //    每次发送前都查一次频道最近消息；查不到（频道未建立/请求失败）才放行，
+    //    避免因为读不到历史而让所有人同时刷屏。
+    async function sendWukongAlert(force) {
         const now = Date.now();
-        if (now - lastWukongSentAt < 3000) { console.log('[OpponentDisplay] 猴子提醒刚触发过，跳过'); return; }
-        lastWukongSentAt = now;
-        const delay = Math.floor(Math.random() * 1500);
-        if (delay > 0) await sleep(delay);
+        if (!force && now - lastWukongSentAt < 3000) {
+            console.log('[OpponentDisplay] 猴子提醒刚触发过，跳过');
+            return false;
+        }
+        // 本机本局已发过 -> 直接跳过
+        if (wukongShoutSentThisRound) {
+            console.log('[OpponentDisplay] 本局已发过喊猴，跳过');
+            return false;
+        }
+        // 别人已发过 -> 跳过（这是「不重复」的核心判断）
         const exists = await hasRecentWukongMessage();
-        if (exists) { console.log('[OpponentDisplay] 房间里已有人发过猴子提醒，本机跳过（防刷屏）'); return; }
-        await sendRoomMessage(WUKONG_TEXT, 'wukong');
+        if (exists) {
+            console.log('[OpponentDisplay] 房间里已有人发过喊猴，本机跳过（防刷屏）');
+            wukongShoutSentThisRound = true;
+            return true;
+        }
+        lastWukongSentAt = now;
+        const ok = await sendRoomMessage(WUKONG_TEXT, 'wukong');
+        if (ok) {
+            wukongShoutSentThisRound = true;
+        }
+        return ok;
     }
 
     function isChampSelectChannel(cid) {
@@ -577,8 +604,39 @@
                 console.error('音效播放失败', e);
             }
 
-            sendWukongAlert().catch(() => {});
+            // 🚨 3270（海克斯大乱斗）必须主动把「有猴」发到房间频道；
+            //    其他模式只播本机音效，不发喊猴消息（跨队聊天本身不受影响）。
+            if (isWukongShoutMode()) {
+                wukongShoutPending = true;   // 标记待发，由 poll 每轮重试直到成功
+                trySendWukongShout();
+            } else {
+                wukongShoutPending = false;
+                console.log('[OpponentDisplay] 当前模式 queueId=' + currentQueueId + '，非 3270，不发喊猴');
+            }
         }
+    }
+
+    // 3270 下的喊猴重试：选人初期房间频道可能还没建立（404），
+    // 所以不能「发一次失败就放弃」，要一直重试到成功或退出选人。
+    function trySendWukongShout() {
+        if (!wukongShoutPending || wukongShoutSentThisRound) return;
+        if (!isWukongShoutMode()) return;
+        const now = Date.now();
+        if (now - lastWukongAttemptAt < 1500) return;   // 重试节流
+        lastWukongAttemptAt = now;
+        sendWukongAlert(true).then(function (ok) {
+            if (ok) {
+                wukongShoutPending = false;
+                console.log('[OpponentDisplay] ✅ 3270 喊猴已发出');
+            } else {
+                console.log('[OpponentDisplay] 3270 喊猴发送失败，下一轮重试');
+            }
+        }).catch(function () {});
+    }
+
+    /** 只有 3270（海克斯大乱斗）才允许跨队喊猴。 */
+    function isWukongShoutMode() {
+        return WUKONG_SHOUT_QUEUE_IDS.indexOf(currentQueueId) >= 0;
     }
 
     // 把「本地选人 session 的 theirTeam」与「服务器远端快照」按 puuid / cellId 合并，
@@ -731,6 +789,9 @@
         lastOpponentSig = "";
         wukongAlertPlayed = false;
         lastWukongSentAt = 0;
+        wukongShoutSentThisRound = false;
+        wukongShoutPending = false;
+        lastWukongAttemptAt = 0;
         roomConvId = null;
         lastOpponent = null;
         lastOpponentAt = 0;
@@ -738,6 +799,7 @@
         lastUploadAt = 0;
         lastUploadFailAt = 0;
         lastOppFetchAt = 0;
+        currentQueueId = null;
     }
     async function poll() {
         // 单轮串行：上一轮没结束就直接跳过，避免网络慢时请求叠加
@@ -778,6 +840,11 @@
                 if (!floatingIcon) createFloatingIcon();
                 const session = await lcuGet("/lol-champ-select/v1/session");
 
+                if (session) {
+                    // 记录本局模式，跨队喊猴只认 3270
+                    currentQueueId = (typeof session.queueId === 'number') ? session.queueId : null;
+                }
+
                 if (session && session.myTeam) {
                     if (!myPuuid) await fetchMyPuuid();
                     if (!champMapLoaded) await loadChampionMap();
@@ -796,6 +863,11 @@
                     }
 
                     renderOpponent(lastOpponent, session);
+
+                    // 3270 喊猴若还没发出去（频道未建立/网络失败），这里每轮重试
+                    if (wukongShoutPending && !wukongShoutSentThisRound) {
+                        trySendWukongShout();
+                    }
                 }
             } else {
                 if (injectedNodes.size > 0) clearInjected();
@@ -812,19 +884,23 @@
         }
     }
     function start() {
-        console.log('[OpponentDisplay] 插件已启动 v15.2.0');
+        console.log('[OpponentDisplay] 插件已启动 v15.3.0');
         installCrossHooks();
         window.__oppDisplay = {
-            version: '15.2.0',
+            version: '15.3.0',
             startedAt: Date.now(),
             getRoom: function () { return resolveRoomConv(); },
             roomMessages: function () { return getRoomMessages(); },
             sendTest: function (t) { return sendRoomMessage(t || '测试消息', 'manual'); },
-            wukongAlert: function () { return sendWukongAlert(); },
+            wukongAlert: function () {
+                // 手动测试接口：不受模式限制，方便排查跨队通道是否通
+                return sendWukongAlert(true);
+            },
+            isWukongShoutMode: function () { return isWukongShoutMode(); },
             dedupCheck: function () { return hasRecentWukongMessage(); },
             stats: function () {
                 return {
-                    version: '15.2.0',
+                    version: '15.3.0',
                     phase: lastPhase,
                     partyId: partyId,
                     roomConvId: roomConvId,
@@ -837,7 +913,10 @@
                     uploadFailCount: uploadFailCount,
                     lastUploadFailAt: lastUploadFailAt,
                     fetchFailCount: fetchFailCount,
-                    lastWukongSentAt: lastWukongSentAt
+                    lastWukongSentAt: lastWukongSentAt,
+                    queueId: currentQueueId,
+                    wukongShoutAllowed: isWukongShoutMode(),
+                    wukongShoutSent: wukongShoutSentThisRound
                 };
             },
             forcePoll: function () { return poll(); },
