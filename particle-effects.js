@@ -3,7 +3,7 @@
 // @namespace    pengu
 // @match        https://riot:*
 // @grant        none
-// @version      1.1.0
+// @version      1.4.0
 // ==/UserScript==
 
 (function () {
@@ -27,6 +27,33 @@
     }
 
     var PARTICLES_KEY = 'particles_enabled';
+
+    /* ---------- 跨端口持久化（关键） ----------
+       🚨 英雄联盟客户端每次重启都会换一个 --app-port（实测见过 49204/53029/54805/64756…），
+       而 localStorage 按 origin（含端口）隔离 —— 每个端口一份独立存储，
+       所以「刷新正常、重启客户端开关全变回默认」就是这么来的。
+       cookie 的 host_key 只有 127.0.0.1、不含端口，能跨端口共享，
+       因此持久化改走 cookie；localStorage 保留为同端口内的快速缓存与旧值迁移源。 */
+    function readFlag(key, dflt) {
+        try {
+            var m = document.cookie.match(new RegExp('(?:^|;\\s*)' + key + '=([^;]*)'));
+            if (m) return decodeURIComponent(m[1]) !== 'false';
+        } catch (e) {}
+        try {
+            var ls = localStorage.getItem(key);
+            if (ls !== null) {
+                // 旧版本只写过 localStorage：迁移到 cookie，之后跨端口生效
+                writeFlag(key, ls !== 'false');
+                return ls !== 'false';
+            }
+        } catch (e) {}
+        return dflt;
+    }
+    function writeFlag(key, val) {
+        var v = val ? 'true' : 'false';
+        try { document.cookie = key + '=' + v + '; path=/; max-age=31536000; SameSite=Lax'; } catch (e) {}
+        try { localStorage.setItem(key, v); } catch (e) {}
+    }
     var CANVAS_ID = 'particles-canvas';       // 唯一归属本插件的 canvas id
     var BTN_CLASS = 'particle-fx-btn';        // 按钮用 class 标识，便于精确去重
 
@@ -37,7 +64,7 @@
     var toggleBtn = null;
     var createTimer = null;
     var resizeHandler = null;
-    var enabled = localStorage.getItem(PARTICLES_KEY) !== 'false';
+    var enabled = readFlag(PARTICLES_KEY, true);
 
     /* ---------- 清理本插件遗留的 DOM（处理上一次异常残留） ---------- */
     function purgeStaleDom() {
@@ -168,8 +195,12 @@
 
     function createButton() {
         if (isStale()) return;
-        // 节点还在页面里就只刷新状态，绝不重复 append
-        if (toggleBtn && document.body.contains(toggleBtn)) return;
+        // 本实例的按钮还在页面里：只刷新状态，绝不重复 append
+        if (toggleBtn && toggleBtn.isConnected) { updateBtn(); return; }
+
+        // 按钮已被客户端重绘移除（或尚未创建）：必须丢弃旧引用，
+        // 否则下面的 !toggleBtn 判断会让按钮永远不再重建。
+        toggleBtn = null;
 
         var navBar = document.querySelector('.parties-game-navs');
         if (!navBar) return;
@@ -192,7 +223,7 @@
         toggleBtn.style.cssText = 'padding:4px 8px;background:transparent;border:none;cursor:pointer;font-size:20px;margin-left:2px;transition:all 0.3s ease;vertical-align:middle;';
         toggleBtn.addEventListener('click', function () {
             enabled = !enabled;
-            localStorage.setItem(PARTICLES_KEY, enabled.toString());
+            writeFlag(PARTICLES_KEY, enabled);
             if (enabled) { start(); } else { stop(); }
             updateBtn();
         });
@@ -219,15 +250,46 @@
         if (G.instance === api) G.instance = null;
     }
 
-    var api = { destroy: destroy, version: '1.1.0' };
+    /* ---------- 画布存活守卫 ----------
+       客户端重绘可能把 canvas 节点换掉。没有这个守卫时，
+       requestAnimationFrame 会继续画在一张已脱离文档的 canvas 上，
+       表现为「特效消失」或「看起来重复注入了」。 */
+    var booted = false;
+    function ensureCanvasAlive() {
+        if (isStale() || !booted || !enabled) return;
+        if (canvas && canvas.isConnected && ctx) return;
+        start();
+    }
+
+    var api = { destroy: destroy, version: '1.4.0' };
+
+    // 接管：先让旧实例彻底销毁（清定时器/监听器/DOM），再登记新实例。
+    // 只覆盖 G.instance 是不够的——旧实例的 setInterval/setTimeout 仍在跑，
+    // 加载器重试或重载时就会叠加，表现为"有时重复注入"。
+    if (G.instance && G.instance !== api && typeof G.instance.destroy === 'function') {
+        try { G.instance.destroy(); } catch (e) {}
+    }
     G.instance = api;
 
     purgeStaleDom();
-    createTimer = setInterval(createButton, 500);
+    createTimer = setInterval(function () {
+        createButton();
+        ensureCanvasAlive();
+    }, 500);
 
-    // ========== 延迟 10 秒启动 ==========
-    setTimeout(function () {
-        if (isStale()) return;
+    // ========== 启动 ==========
+    // 🚨 只有「页面首次加载」才延迟 10 秒（避开客户端启动高峰）；
+    //    若本实例是接管一个已存在的旧实例（seq > 1），说明页面早就加载完了，
+    //    此时再等 10 秒会让特效凭空消失 10 秒，因此立即启动。
+    var TAKEOVER = MY_SEQ > 1;
+    if (TAKEOVER) {
+        booted = true;
         if (enabled) start();
-    }, 10000);
+    } else {
+        setTimeout(function () {
+            if (isStale()) return;
+            booted = true;
+            if (enabled) start();
+        }, 10000);
+    }
 })();
