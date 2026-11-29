@@ -3,7 +3,7 @@
 // @namespace    pengu
 // @match        https://riot:*
 // @grant        none
-// @version      2.1.0
+// @version      2.4.0
 // ==/UserScript==
 
 (function () {
@@ -50,12 +50,33 @@
 
     const STORAGE_KEY = 'random_skin_bg_enabled';
 
+    /* ---------- 跨端口持久化（关键） ----------
+       🚨 客户端每次重启都会换一个 --app-port，而 localStorage 按 origin（含端口）隔离，
+       每个端口一份独立存储 —— 这就是「刷新正常、重启客户端开关变回默认」的根因。
+       cookie 的 host_key 只有 127.0.0.1、不含端口，可跨端口共享，故持久化改走 cookie。 */
+    function readFlag(key, dflt) {
+        try {
+            var m = document.cookie.match(new RegExp('(?:^|;\\s*)' + key + '=([^;]*)'));
+            if (m) return decodeURIComponent(m[1]) !== 'false';
+        } catch (e) {}
+        try {
+            var ls = localStorage.getItem(key);
+            if (ls !== null) { writeFlag(key, ls !== 'false'); return ls !== 'false'; }
+        } catch (e) {}
+        return dflt;
+    }
+    function writeFlag(key, val) {
+        var v = val ? 'true' : 'false';
+        try { document.cookie = key + '=' + v + '; path=/; max-age=31536000; SameSite=Lax'; } catch (e) {}
+        try { localStorage.setItem(key, v); } catch (e) {}
+    }
+
     let currentSrc = '';
     let lastPage = '';
     let failedAttempts = 0;
     const MAX_FAILED_ATTEMPTS = 5;
     let isLoading = false;
-    let enabled = localStorage.getItem(STORAGE_KEY) !== 'false';
+    let enabled = readFlag(STORAGE_KEY, true);
     let toggleBtn = null;
 
     // ========== 背景 ==========
@@ -209,45 +230,55 @@
 
     function createButtons() {
         if (isStale()) return;
-        // 节点还在页面里就只刷新状态，绝不重复 append
-        if (toggleBtn && document.body.contains(toggleBtn)) return;
+
+        // 本实例的按钮还在页面里：只刷新状态，绝不重复 append
+        if (toggleBtn && toggleBtn.isConnected) {
+            updateBgBtn();
+            return;
+        }
+
+        // 本实例的按钮已被客户端重绘移除（或尚未创建）。
+        // 🚨 必须丢弃旧引用：否则下面的 !toggleBtn 恒为假，按钮永远不再重建。
+        toggleBtn = null;
+
         const navBar = document.querySelector('.parties-game-navs');
         if (!navBar) return;
 
-        // 页面上已有本插件按钮（旧实例残留）：复用第一个，删掉其余
+        // 清掉其它实例 / 上一次异常残留的同名按钮，保证全局只有本实例这一个
         const leftovers = navBar.querySelectorAll('.' + BG_BTN_CLASS);
-        if (leftovers.length) {
-            // 复用旧按钮会沿用旧实例（已 destroy）的闭包与监听，导致状态分叉；
-            // 因此统一移除后由本实例重建。
-            for (let k = 0; k < leftovers.length; k++) {
-                try { leftovers[k].remove(); } catch (e) {}
-            }
+        for (let k = 0; k < leftovers.length; k++) {
+            try { leftovers[k].remove(); } catch (e) {}
         }
 
-        if (!toggleBtn) {
-            toggleBtn = document.createElement('button');
-            toggleBtn.className = BG_BTN_CLASS;
-            toggleBtn.__fxOwner = MY_SEQ;
-            toggleBtn.innerHTML = '🎨';
-            toggleBtn.style.cssText = 'padding:4px 8px;background:transparent;border:none;cursor:pointer;font-size:20px;margin-left:6px;transition:all 0.3s ease;vertical-align:middle;';
-            toggleBtn.addEventListener('click', () => {
-                enabled = !enabled;
-                localStorage.setItem(STORAGE_KEY, enabled.toString());
-                if (enabled) { currentSrc = ''; replaceBackground(); } else { removeCustomBg(); }
-                updateBgBtn();
-            });
+        toggleBtn = document.createElement('button');
+        toggleBtn.className = BG_BTN_CLASS;
+        toggleBtn.__fxOwner = MY_SEQ;
+        toggleBtn.innerHTML = '🎨';
+        toggleBtn.style.cssText = 'padding:4px 8px;background:transparent;border:none;cursor:pointer;font-size:20px;margin-left:6px;transition:all 0.3s ease;vertical-align:middle;';
+        toggleBtn.addEventListener('click', () => {
+            enabled = !enabled;
+            writeFlag(STORAGE_KEY, enabled);
+            if (enabled) { currentSrc = ''; replaceBackground(); } else { removeCustomBg(); }
             updateBgBtn();
-            navBar.appendChild(toggleBtn);
-        }
-
+        });
+        updateBgBtn();
+        navBar.appendChild(toggleBtn);
         console.log('[随机背景] ✅ 按钮已创建');
-        if (enabled) replaceBackground();
     }
 
     var btnTimer = setInterval(createButtons, 500);
 
     // ========== 启动 ==========
-    replaceBackground();
+    // 接管已有实例（seq > 1）时页面早已就绪，立即恢复背景；
+    // 首次加载则等 body 就绪后再跑，避免早期查询落空。
+    if (document.body) {
+        replaceBackground();
+    } else {
+        var bootTimer = setInterval(function () {
+            if (isStale()) { clearInterval(bootTimer); return; }
+            if (document.body) { clearInterval(bootTimer); replaceBackground(); }
+        }, 200);
+    }
     var bgTimer = setInterval(replaceBackground, 1000);
 
     const observer = new MutationObserver(() => {
@@ -255,9 +286,16 @@
         if (pk !== lastPage) replaceBackground();
     });
 
-    observer.observe(document.body, {
-        childList: true, subtree: true, attributes: true, attributeFilter: ['class']
-    });
+    // 🚨 document.body 在插件被过早执行时可能还不存在，
+    //    直接 observe 会抛 TypeError 并让整个初始化中断（instance 注册不上、按钮永不创建）。
+    function startObserver() {
+        if (isStale()) return;
+        if (!document.body) { setTimeout(startObserver, 200); return; }
+        observer.observe(document.body, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['class']
+        });
+    }
+    startObserver();
 
     /* ---------- 销毁：被新实例取代或页面卸载时调用 ---------- */
     function destroy() {
@@ -275,7 +313,14 @@
         if (G.instance === api) G.instance = null;
     }
 
-    var api = { destroy: destroy, version: '2.1.0' };
+    var api = { destroy: destroy, version: '2.4.0' };
+
+    // 接管：先让旧实例彻底销毁（清定时器/Observer/DOM），再登记新实例。
+    // 只覆盖 G.instance 不够——旧实例的 btnTimer/bgTimer 仍在跑，
+    // 加载器重试或重载时会叠加，表现为"有时重复注入"。
+    if (G.instance && G.instance !== api && typeof G.instance.destroy === 'function') {
+        try { G.instance.destroy(); } catch (e) {}
+    }
     G.instance = api;
 
     // 清理上一次异常残留的重复按钮
