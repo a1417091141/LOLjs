@@ -177,12 +177,12 @@
         // 页面上已有本插件按钮（例如旧实例残留）：复用第一个，删掉其余
         var existing = navBar.querySelectorAll('.' + BTN_CLASS);
         if (existing.length) {
-            toggleBtn = existing[0];
-            for (var i = 1; i < existing.length; i++) {
-                try { existing[i].remove(); } catch (e) {}
+            // 复用旧按钮：必须接管所有权并重绑监听。
+            // 旧实例已 destroy，其闭包里的 enabled 与新实例不同步，
+            // 沿用旧监听会导致状态分叉，因此这里重建节点。
+            for (var k = 0; k < existing.length; k++) {
+                try { existing[k].remove(); } catch (e) {}
             }
-            updateBtn();
-            return;
         }
 
         toggleBtn = document.createElement('button');
