@@ -1,10 +1,10 @@
 {
   "plugins": [
-    "yindex1.js",
+    "lobby-ultimate-fusion.js",
     "hex-auto-pick.js",
-    "yindex5.js",
-    "yindex6.js",
-    "yindex7.js",
+    "hex-pickrate-tracker.js",
+    "opponent-champ-display.js",
+    "ping-wheel-badge.js",
     "pet_manager.js",
     "pet/pet_yasuo.js",
     "pet/pet_gewen.js",
