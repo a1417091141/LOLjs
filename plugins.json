@@ -1,7 +1,7 @@
 {
   "plugins": [
     "yindex1.js",
-    "yindex4.js",
+    "hex-auto-pick.js",
     "yindex5.js",
     "yindex6.js",
     "yindex7.js",
