@@ -9,6 +9,17 @@
 (function () {
     'use strict';
 
+    // ============================================================
+    // 单例守卫：插件被重复注入（或网页重载后再次 eval）时，
+    // 先让上一个实例清理自己的 setInterval / MutationObserver / DOM，
+    // 避免每秒轮询叠加成 2 倍、3 倍。
+    // ============================================================
+    if (window.__petManagerInstance && typeof window.__petManagerInstance.dispose === 'function') {
+        try { window.__petManagerInstance.dispose(); } catch (e) {}
+    }
+    const MY_SEQ = (window.__petManagerSeq || 0) + 1;
+    window.__petManagerSeq = MY_SEQ;
+
     const PET_LIST = [
         { id: 'yasuo', name: '亚索', avatar: '/lol-game-data/assets/v1/profile-icons/4073.jpg' },
         { id: 'gewen', name: '格温', avatar: '/lol-game-data/assets/v1/profile-icons/5959.jpg' }
@@ -28,8 +39,28 @@
                 fps: 30
             };
         }
-        const keys = ['scale', 'posX', 'posY', 'cameraY', 'cameraZ', 'ambientLight', 'dirLight', 'brightness', 'hueRotate', 'fps'];
-        keys.forEach(k => { if (allPetConfigs[pet.id][k] === undefined) allPetConfigs[pet.id][k] = (k === 'fps' ? 30 : 0); });
+        // 每个字段各自的合理默认值（不能统一补 0：brightness=0 会让模型全黑，scale=0 会直接消失）
+        // 每个字段带允许范围：旧版本把缺失字段统一补成 0，导致 scale=0 模型消失、
+        // brightness=0 全黑、cameraZ=0 相机钻进模型。0 虽然是合法数字，但超出滑块
+        // 允许范围，所以这里按 [min,max] 校验，越界才用默认值修复。
+        const FIELDS = {
+            scale:        { min: 1,   max: 10,  def: 3.5 },
+            posX:         { min: -5,  max: 5,   def: 0   },
+            posY:         { min: -3,  max: 5,   def: 0   },
+            cameraY:      { min: 0,   max: 5,   def: 2.0 },
+            cameraZ:      { min: 3,   max: 15,  def: 8.5 },
+            ambientLight: { min: 0,   max: 15,  def: 6   },
+            dirLight:     { min: 0,   max: 15,  def: 5   },
+            brightness:   { min: 0.5, max: 2.0, def: 1.0 },
+            hueRotate:    { min: 0,   max: 360, def: 0   },
+            fps:          { min: 15,  max: 60,  def: 30  }
+        };
+        Object.keys(FIELDS).forEach(k => {
+            const f = FIELDS[k], cur = allPetConfigs[pet.id][k];
+            if (typeof cur !== 'number' || !isFinite(cur) || cur < f.min || cur > f.max) {
+                allPetConfigs[pet.id][k] = f.def;
+            }
+        });
     });
 
     window.allPetConfigs = allPetConfigs;
@@ -70,17 +101,21 @@
 
         // 2) 遍历注册容器，统一显隐；丢失则标记重建
         const reg = window.__petContainers || {};
-        let needRespawn = false;
         Object.keys(reg).forEach(name => {
             const c = reg[name];
             if (!c || !c.parentNode) {
                 delete reg[name];
-                if (name === currentPetKey) needRespawn = true;
                 return;
             }
             const visible = globalEnabled && (name === currentPetKey);
             c.style.display = visible ? 'block' : 'none';
         });
+
+        // 2b) 关键：以 DOM 实际状态判断是否需要重建。
+        //     宠物脚本 destroy() 里会 delete __petContainers[name]，只看注册表会永远
+        //     以为「没事」，导致容器被顶掉后宠物再也不出现。
+        const liveForCurrent = document.querySelector('#three-pet-container[data-pet="' + currentPetKey + '"]');
+        const needRespawn = !liveForCurrent;
 
         // 3) 兜底：DOM 中未注册残留
         document.querySelectorAll('#three-pet-container').forEach(c => {
@@ -172,21 +207,22 @@
 
         const overlay = document.createElement('div');
         overlay.id = 'pet-settings-panel';
+        overlay.dataset.petMgrOwner = String(MY_SEQ);
         overlay.style.cssText = `position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.6); z-index: 2147483646; display: none; align-items: center; justify-content: center;`;
 
         const panel = document.createElement('div');
-        panel.style.cssText = `background: #1e2328; border: 2px solid #785A28; border-radius: 4px; width: 380px; max-height: 85vh; padding: 20px; box-shadow: 0 0 20px rgba(0,0,0,0.8); font-family: 'Friz Quadrata', Arial, sans-serif; color: #A09B8C; overflow-y: auto;`;
+        panel.style.cssText = `background: #1e2328; border: 2px solid #785A28; border-radius: 4px; width: 380px; max-height: 92vh; padding: 20px; box-shadow: 0 0 20px rgba(0,0,0,0.8); font-family: 'Friz Quadrata', Arial, sans-serif; color: #A09B8C; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; -ms-overflow-style: none;`;
 
         const createSlider = (id, label, min, max, step, val) => `
-            <div style="margin-bottom: 10px;">
-                <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:12px;">
+            <div style="margin-bottom: 2px;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:2px; font-size:12px; line-height:15px;">
                     <span>${label}</span><span id="val-${id}">${val}</span>
                 </div>
-                <input type="range" id="slider-${id}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:100%; cursor:pointer;">
+                <input type="range" id="slider-${id}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:100%; height:14px; margin:0; cursor:pointer;">
             </div>
         `;
 
-        let avatarHtml = `<div style="display:flex; gap:15px; justify-content:center; margin-bottom:20px;">`;
+        let avatarHtml = `<div style="display:flex; gap:15px; justify-content:center; margin-bottom:12px;">`;
         PET_LIST.forEach(pet => {
             const isActive = currentPetKey === pet.id;
             avatarHtml += `
@@ -202,33 +238,33 @@
         const switchKnobLeft = globalEnabled ? '18px' : '2px';
 
         panel.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; border-bottom:1px solid #3c3c41; padding-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; border-bottom:1px solid #3c3c41; padding-bottom:8px;">
                 <h2 style="color:#F0E6D2; font-size:18px; margin:0;">3D 宠物设置</h2>
                 <span id="close-pet-panel" style="cursor:pointer; color:#C8AA6E; font-size:16px;">✕</span>
             </div>
             ${avatarHtml}
             
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; padding: 10px; background: #111; border: 1px solid #3c3c41; border-radius: 4px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; padding: 10px; background: #111; border: 1px solid #3c3c41; border-radius: 4px;">
                 <span style="font-size:14px; font-weight:bold; color:#F0E6D2;">启用 3D 宠物功能</span>
                 <div id="pet-toggle-switch" style="width: 36px; height: 20px; background: ${switchColor}; border-radius: 10px; position: relative; cursor: pointer; transition: all 0.3s;">
                     <div style="width: 16px; height: 16px; background: #fff; border-radius: 50%; position: absolute; top: 2px; left: ${switchKnobLeft}; transition: all 0.3s;"></div>
                 </div>
             </div>
 
-            <div style="font-size:11px; color:#C8AA6E; margin-bottom:8px; margin-top:15px;">▶ 基础位置与大小</div>
+            <div style="font-size:11px; color:#C8AA6E; margin-bottom:4px; margin-top:8px;">▶ 基础位置与大小</div>
             ${createSlider('scale', '模型大小', 1, 10, 0.1, window.petConfig.scale)}
             ${createSlider('posX', 'X轴偏移 (左右)', -5, 5, 0.1, window.petConfig.posX)}
             ${createSlider('posY', 'Y轴偏移 (上下)', -3, 5, 0.1, window.petConfig.posY)}
             ${createSlider('cameraY', '相机高度', 0, 5, 0.1, window.petConfig.cameraY)}
             ${createSlider('cameraZ', '相机距离', 3, 15, 0.5, window.petConfig.cameraZ)}
             
-            <div style="font-size:11px; color:#C8AA6E; margin-bottom:8px; margin-top:15px;">▶ 光影与特效</div>
+            <div style="font-size:11px; color:#C8AA6E; margin-bottom:4px; margin-top:8px;">▶ 光影与特效</div>
             ${createSlider('ambientLight', '环境光强度', 0, 15, 0.5, window.petConfig.ambientLight)}
             ${createSlider('dirLight', '平行光强度', 0, 15, 0.5, window.petConfig.dirLight)}
             ${createSlider('brightness', '模型亮度', 0.5, 2.0, 0.1, window.petConfig.brightness)}
             ${createSlider('hueRotate', '色调旋转 (变色)', 0, 360, 10, window.petConfig.hueRotate)}
             
-            <div style="font-size:11px; color:#C8AA6E; margin-bottom:8px; margin-top:15px;">▶ 性能设置</div>
+            <div style="font-size:11px; color:#C8AA6E; margin-bottom:4px; margin-top:8px;">▶ 性能设置</div>
             ${createSlider('fps', '限制帧率 (FPS)', 15, 60, 1, window.petConfig.fps)}
             
             <button id="reset-pet-settings" style="width:100%; margin-top:15px; padding:10px; background:#3c3c41; color:#C8AA6E; border:1px solid #785A28; border-radius:4px; cursor:pointer; font-weight:bold; transition:background 0.2s;">恢复当前宠物默认参数</button>
@@ -236,6 +272,14 @@
 
         overlay.appendChild(panel);
         document.body.appendChild(overlay);
+
+        // 隐藏滚动条外观（Chromium/CEF 只认 ::-webkit-scrollbar；面板仍可滚动）
+        if (!document.getElementById('pet-scrollbar-hide-style')) {
+            const st = document.createElement('style');
+            st.id = 'pet-scrollbar-hide-style';
+            st.textContent = '#pet-settings-panel > div::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}';
+            document.head.appendChild(st);
+        }
 
         document.getElementById('close-pet-panel').onclick = () => overlay.style.display = 'none';
         overlay.onclick = (e) => { if (e.target === overlay) overlay.style.display = 'none'; };
@@ -350,6 +394,7 @@
 
         const btn = document.createElement('button');
         btn.id = 'pet-manager-btn';
+        btn.dataset.petMgrOwner = String(MY_SEQ);
 
         btn.style.cssText = `
             display: inline-flex;
@@ -357,7 +402,9 @@
             justify-content: center;
             width: 30px;
             height: 30px;
-            margin-right: 8px;
+            flex: 0 0 auto;
+            margin-left: 4px;
+            margin-right: 4px;
             background: rgba(10, 15, 20, 0.8);
             border: 1px solid #785A28;
             border-radius: 2px;
@@ -429,5 +476,24 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 
-    setInterval(injectBtn, 1000);
+    const pollTimer = setInterval(injectBtn, 1000);
+
+    // 暴露给下一个实例（或手动卸载）使用的清理入口
+    window.__petManagerInstance = {
+        seq: MY_SEQ,
+        dispose: function () {
+            try { clearInterval(pollTimer); } catch (e) {}
+            if (forceApplyTimer) { try { clearTimeout(forceApplyTimer); } catch (e) {} forceApplyTimer = null; }
+            if (window.petObserver) { try { window.petObserver.disconnect(); } catch (e) {} window.petObserver = null; }
+            // 只删自己创建的 UI（避免误删新实例的节点）
+            const btn = document.getElementById('pet-manager-btn');
+            if (btn && btn.dataset.petMgrOwner === String(MY_SEQ)) btn.remove();
+            const panel = document.getElementById('pet-settings-panel');
+            if (panel && panel.dataset.petMgrOwner === String(MY_SEQ)) panel.remove();
+        }
+    };
+    window.__petManagerUnload = function () {
+        if (window.__petManagerInstance) window.__petManagerInstance.dispose();
+        window.__petManagerInstance = null;
+    };
 })();
