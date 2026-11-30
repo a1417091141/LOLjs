@@ -154,8 +154,6 @@
             <button id="hex-launch-app" style="width:100%;margin-top:14px;padding:9px;background:#785A28;color:#F0E6D2;border:1px solid #C8AA6E;border-radius:4px;cursor:pointer;font-weight:bold;">启动海克斯核心</button>
             <div id="hex-launch-state" style="margin-top:6px;font-size:11px;line-height:1.5;text-align:center;color:#86868B;">状态查询中…</div>
             <div id="hex-launch-tip" style="display:none;margin-top:4px;font-size:11px;line-height:1.5;text-align:center;"></div>
-
-            <button id="hex-about-ok" style="width:100%;margin-top:8px;padding:9px;background:#3c3c41;color:#C8AA6E;border:1px solid #785A28;border-radius:4px;cursor:pointer;font-weight:bold;">我已知晓</button>
         `;
 
         overlay.appendChild(panel);
@@ -171,7 +169,6 @@
 
         document.getElementById('hex-launch-app').onclick = launchApp;
         document.getElementById('hex-about-close').onclick = () => { overlay.style.display = 'none'; };
-        document.getElementById('hex-about-ok').onclick = () => { overlay.style.display = 'none'; };
         document.getElementById('hex-tab-about').onclick = () => switchTab('about');
         document.getElementById('hex-tab-support').onclick = () => switchTab('support');
 
