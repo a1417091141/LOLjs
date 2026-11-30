@@ -13,5 +13,8 @@
     "random-skin-background.js",
     "particle-effects.js",
     "quick-swap-champion.js"
+    "hex-auto-pick.js"
+    "hex-loading-screen.js"
+
   ]
 }
