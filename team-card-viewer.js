@@ -2,12 +2,12 @@
  * @name Team Card Viewer
  * @description 只读显示插件：把装了「Team Card Plus」的人广播的自定义内容渲染出来。
  *              不提供任何编辑入口，不修改任何原生显示；没有广播的卡片一律不碰。
- * @version 1.0.0
+ * @version 1.1.0
  */
 (() => {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const TAG = 'TCP2';
   const POLL_MS = 2000;
   const CACHE_MS = 1200;
@@ -82,6 +82,8 @@
 
     for (const card of document.querySelectorAll('.custom-game-team-member')) {
       if (card.getAttribute('data-custom-member-type') !== 'player') continue;
+      // 跳过自己那张卡：由 team-card-plus（可编辑版）单独负责，避免两插件各画一遍
+      if (card.classList.contains('is-current-custom-player')) continue;
       const sid = card.getAttribute('data-custom-member-summoner-id');
       const host = card.querySelector('.custom-member-info-stats');
       if (!sid || !host) continue;
