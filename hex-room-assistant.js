@@ -931,12 +931,25 @@ async function createRoom(roomName, mode, isPublic) {
     const res = await fetch('/lol-lobby/v2/lobby', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
     });
-    if (!res.ok) { log('房间创建失败: HTTP', res.status); toast('创建失败 HTTP ' + res.status, true); goRoster(); return; }
-    const data = await res.json();
+    /* 房名兜底：服务端 parties-ledge 的 PUT /parties/{id}/gamemode 会对房名返回
+       400/437 INVALID_LOBBY_NAME（2026-12 客户端更新后国内服开始校验），
+       此时把 lobbyName 置空重建一次即可成功，客户端显示默认房名。 */
+    let finalRes = res;
+    let blankFallback = false;
+    if (!res.ok && (res.status === 400 || res.status === 437)) {
+      log('房名不可用: HTTP', res.status, '，改用空白房名重试');
+      payload.customGameLobby.lobbyName = null;
+      finalRes = await fetch('/lol-lobby/v2/lobby', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      blankFallback = finalRes.ok;
+    }
+    if (!finalRes.ok) { log('房间创建失败: HTTP', finalRes.status); toast('创建失败 HTTP ' + finalRes.status, true); goRoster(); return; }
+    const data = await finalRes.json();
     const partyId = data.partyId || '';
     await setPartyType(isPublic);
-    log('房间创建成功:', roomName, partyId);
-    toast('已创建自定义房：' + roomName);
+    log('房间创建成功:', roomName, partyId, blankFallback ? '（房名被拒，已用空白房名）' : '');
+    toast(blankFallback ? '已创建自定义房（房名不可用，已用空白房名）：' + roomName : '已创建自定义房：' + roomName);
     localStorage.setItem('currentRoomId', partyId);
     startRenew(partyId, roomName);
     await sleep(2000);
