@@ -1,20 +1,21 @@
 {
-  "plugins": [
-    "lobby-ultimate-fusion.js",
-    "hex-auto-pick.js",
-    "hex-pickrate-tracker.js",
-    "opponent-champ-display.js",
-    "ping-wheel-badge.js",
-    "pet_manager.js",
-    "pet/pet_yasuo.js",
-    "pet/pet_gewen.js",
-    "hex-room-assistant.js",
-    "invite-last-game-friends.js",
-    "random-skin-background.js",
-    "particle-effects.js",
-    "quick-swap-champion.js",
-    "hex-about.js",
-    "hex-loading-screen.js",
-    "team-card-viewer.js"
-  ]
+    "plugins":  [
+                    "lobby-ultimate-fusion.js",
+                    "hex-auto-pick.js",
+                    "hex-pickrate-tracker.js",
+                    "opponent-champ-display.js",
+                    "ping-wheel-badge.js",
+                    "pet_manager.js",
+                    "pet/pet_yasuo.js",
+                    "pet/pet_gewen.js",
+                    "hex-room-assistant.js",
+                    "invite-last-game-friends.js",
+                    "random-skin-background.js",
+                    "particle-effects.js",
+                    "quick-swap-champion.js",
+                    "hex-about.js",
+                    "hex-loading-screen.js",
+                    "team-card-viewer.js",
+                    "hex-black-hole.js"
+                ]
 }
